@@ -15,6 +15,7 @@ from app.core.time import utcnow
 from app.db.models import Entitlement, EntitlementStatus, User
 from app.db.session import AsyncSessionFactory
 from app.services.google_sheets_status import read_report_timestamp, replace_status_report
+from app.services.entitlements import is_entitlement_active
 
 logger = logging.getLogger(__name__)
 MSK = timezone(timedelta(hours=3))
@@ -51,9 +52,7 @@ def make_status_row(telegram_id: int, entitlement: Entitlement, now: datetime) -
     expires = entitlement.active_until
     if expires is not None and expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
-    active = entitlement.status == EntitlementStatus.active and (
-        expires is None or expires > now
-    )
+    active = is_entitlement_active(entitlement, now)
     days = None if active and expires is None else (
         math.ceil((expires - now).total_seconds() / 86400) if active else 0
     )

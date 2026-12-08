@@ -17,6 +17,7 @@ from app.db.models import Entitlement, EntitlementStatus, User
 from app.db.repo import EntitlementRepo
 from app.db.session import AsyncSessionFactory
 from app.services.bothelp_api import BotHelpAPIError, BotHelpClient, get_bothelp_client
+from app.services.entitlements import is_entitlement_active
 
 logger = logging.getLogger(__name__)
 
@@ -41,15 +42,15 @@ def is_club_lifecycle_configured(settings: Settings) -> bool:
 
 
 def is_active_club(entitlement: Entitlement, now: datetime) -> bool:
-    return entitlement.status == EntitlementStatus.active and (
-        entitlement.active_until is None or entitlement.active_until > now
-    )
+    return is_entitlement_active(entitlement, now)
 
 
 def _retention_anchor(
     entitlement: Entitlement,
     kick_grace_seconds: int = 0,
 ) -> datetime | None:
+    if entitlement.kick_pending:
+        return None
     retention_anchor = entitlement.kicked_at
     if retention_anchor is None and entitlement.active_until is not None:
         # Old records predate kick tracking. Keep kicked_at unknown, but use the

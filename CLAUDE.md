@@ -92,6 +92,7 @@ Relevant fields:
 - `status`: `active`, `inactive`, `past_due`, or `canceled`;
 - `active_until`: UTC expiry; `NULL` means lifetime;
 - `kicked_at`: actual successful Telegram kick time for the current expired access cycle;
+- `kick_pending`: Telegram removal is still required; never determines subscription validity;
 - `retention_message_sent_at`: last confirmed retention-step trigger;
 - `retention_next_message_index`: zero-based position of the next message in the
   current three-message retention cycle;
@@ -179,11 +180,11 @@ BotHelp calls `POST /payments/check`. The response is:
 {"paid": "true"}
 ```
 
-or `"false"` as a string. Important: the current implementation checks whether the user
-has any active entitlement for the requested product. Although `invoice_id` exists in the
-request model, it is not currently used to verify that specific invoice. Consequently, a
-previously active subscriber may receive `paid=true` after creating but not paying a new
-invoice. Treat this as known behavior/technical debt, not strict invoice verification.
+or `"false"` as a string. It always requires currently valid access using the same
+`is_entitlement_active` predicate as join approval and subscription status. When
+`invoice_id` is provided, the invoice must also be paid, belong to the same Telegram
+user, and match the requested product. Without an invoice ID this remains an access
+check, not proof that a newly created invoice was paid; BotHelp should send its invoice ID.
 
 ### Telegram access
 
@@ -191,12 +192,20 @@ The access bot receives only `chat_join_request` updates. It maps the configured
 menu channel IDs to product keys, reads the corresponding entitlement, and approves only
 valid active access. Unknown channels are ignored; invalid/expired access is declined.
 
-The expiry worker applies only to the club channel. It finds active club entitlements past
-the grace cutoff, performs Telegram ban + unban (kick while allowing future rejoin), and
-marks the entitlement inactive. After Telegram confirms the operation, it stores the exact
-UTC time in `kicked_at`. Activating access again resets `kicked_at` to `NULL`. Historical
-rows created before migration `0017` remain `NULL`; no kick time is inferred. Menu is not
-expired/kicked by this loop.
+Access expires at `active_until` (exclusive) regardless of Telegram's response or kick
+grace. Shared access checks enforce this immediately; a maintenance loop persists
+`inactive` on startup and each `KICK_CRON_SECONDS` interval, even if `KICK_ON_EXPIRE`
+is disabled. Expired club grants also get `kick_pending=true`; finite menu grants expire
+without a club kick, and lifetime grants are untouched.
+
+Telegram removal separately consumes only inactive club records with `kick_pending=true`
+after the existing grace cutoff. Each record is locked and rechecked immediately before
+ban + unban, so a concurrently renewed subscription is not kicked from a stale batch.
+API failure leaves access inactive and removal pending. Success clears `kick_pending`
+and records actual UTC `kicked_at`. Activation/lifetime grants clear the pending flag.
+Migration `0023` only adds this flag/index: old inactive historical records are not queued.
+Historical rows before `0017` keep their unknown kick time. Pending failed removals do
+not fabricate kick dates or enter post-kick retention through the historical fallback.
 
 ### Subscription status endpoint
 
@@ -416,7 +425,7 @@ in `app/main.py`.
 
 Up to four loops start in the single app process when configured:
 
-1. Expiry notifications and club kicks (`KICK_ON_EXPIRE`).
+1. Access expiry (always); expiry notifications and Telegram kicks when `KICK_ON_EXPIRE`.
 2. Durable Google Sheets delivery.
 3. BotHelp subscription-status reconciliation.
 4. BotHelp review-mailing reconciliation.
@@ -611,7 +620,7 @@ used SQL. If SQL is unavoidable:
 3. Use a transaction and assert exactly the expected records.
 4. For gifted club time, stack from `GREATEST(active_until, now())`; do not replace valid
    remaining time.
-5. Reset expiry notification markers when extending access.
+5. Reset expiry notification markers and `kick_pending=false` when extending access.
 6. For lifetime menu, use active status with `active_until=NULL` and `duration_days=NULL`.
 7. Reconcile BotHelp subscription status and stop inactive-user mailings for newly active club
    users.
@@ -622,7 +631,7 @@ the grant represented as a payment. Entitlements and payment history are separat
 
 ## Known risks and technical debt
 
-- `/payments/check` ignores its optional `invoice_id` and checks any active entitlement.
+- `/payments/check` without `invoice_id` checks access, not an individual payment.
 - Background jobs run inside the web process and are unsafe with uncoordinated replicas.
 - The BotHelp webhook independently verifies identity through the official API but does
   not have a separate shared-secret authentication layer. Do not expose additional

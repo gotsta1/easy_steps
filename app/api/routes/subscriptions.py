@@ -8,13 +8,14 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, field_validator
 
 from app.api.deps import get_entitlement_service, require_admin_token
-from app.db.models import Entitlement, EntitlementStatus
+from app.db.models import Entitlement
 from app.services.bothelp_club_lifecycle import retention_offer_is_unused
 from app.services.bothelp_status_sync import subscription_status_for_entitlement
 from app.services.entitlements import (
     CLUB_PRODUCT_KEY,
     MENU_PRODUCT_KEY,
     EntitlementService,
+    is_entitlement_active,
 )
 
 router = APIRouter(
@@ -66,26 +67,15 @@ def build_subscription_status(
 
     club_value = "0"
     club_expiry = _normalized_expiry(club_entitlement)
-    if (
-        club_entitlement is not None
-        and club_entitlement.status == EntitlementStatus.active
-        and club_expiry is None
-    ):
+    club_active = is_entitlement_active(club_entitlement, now)
+    if club_active and club_expiry is None:
         club_value = "Бессрочно"
     elif (
-        club_entitlement is not None
-        and club_entitlement.status == EntitlementStatus.active
-        and club_expiry is not None
-        and club_expiry > now
+        club_active and club_expiry is not None
     ):
         club_value = str(math.ceil((club_expiry - now).total_seconds() / 86400))
 
-    menu_expiry = _normalized_expiry(menu_entitlement)
-    has_menu = (
-        menu_entitlement is not None
-        and menu_entitlement.status == EntitlementStatus.active
-        and (menu_expiry is None or menu_expiry > now)
-    )
+    has_menu = is_entitlement_active(menu_entitlement, now)
 
     return SubscriptionStatusResponse(
         club=club_value,

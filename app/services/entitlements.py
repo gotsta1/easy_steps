@@ -57,10 +57,17 @@ def can_approve_join(
     if active_until is not None:
         if active_until.tzinfo is None:
             active_until = active_until.replace(tzinfo=timezone.utc)
-        if now > active_until:
+        if now >= active_until:
             return False, "subscription_expired"
 
     return True, "ok"
+
+
+def is_entitlement_active(
+    entitlement: Entitlement | None, now: datetime | None = None,
+) -> bool:
+    """Single access predicate: explicit grant plus an unexpired validity period."""
+    return can_approve_join(entitlement, now)[0]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -142,6 +149,7 @@ class EntitlementService:
         )
         if ent:
             ent.status = EntitlementStatus.canceled
+            ent.kick_pending = False
             ent.updated_at = utcnow()
             await self._db.flush()
             logger.info(
@@ -179,6 +187,7 @@ class EntitlementService:
             existing.active_until = None
             existing.duration_days = None
             existing.kicked_at = None
+            existing.kick_pending = False
             existing.retention_next_message_at = None
             existing.retention_next_message_index = 0
             existing.expiry_notified_days = None

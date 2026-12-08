@@ -26,7 +26,7 @@ async def handle_join_request(event: ChatJoinRequest, bot: Bot) -> None:
     Decision criteria (all must pass):
       - The request is for a configured product channel (club/menu).
       - The user has an active entitlement for that product.
-      - active_until is None OR now <= active_until.
+      - active_until is None OR now < active_until.
     """
     settings = get_settings()
 

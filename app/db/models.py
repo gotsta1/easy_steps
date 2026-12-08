@@ -77,6 +77,10 @@ class Entitlement(Base):
     __tablename__ = "entitlements"
     __table_args__ = (
         Index("ix_entitlements_user_product", "user_id", "product_key"),
+        Index(
+            "ix_entitlements_pending_kicks", "active_until", "id",
+            postgresql_where=sa.text("kick_pending IS TRUE AND product_key = 'club'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -97,6 +101,10 @@ class Entitlement(Base):
     # Reset to NULL when access becomes active again.
     kicked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
+    )
+    # Expiry revokes access first; Telegram removal is a separate durable task.
+    kick_pending: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )
     # Last retention message for the current or previous kick cycle.
     retention_message_sent_at: Mapped[datetime | None] = mapped_column(

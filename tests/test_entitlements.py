@@ -100,15 +100,15 @@ def test_active_until_in_past_is_declined():
     assert reason == "subscription_expired"
 
 
-def test_active_until_exactly_now_is_still_valid():
-    """Boundary: active_until == now → still valid (we use strict >)."""
+def test_active_until_exactly_now_is_expired():
+    """Access ends at active_until, matching status, payments and expiry jobs."""
     ent = make_entitlement(
         status=EntitlementStatus.active,
         active_until=NOW,
     )
     approved, reason = can_approve_join(ent, now=NOW)
-    assert approved
-    assert reason == "ok"
+    assert not approved
+    assert reason == "subscription_expired"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

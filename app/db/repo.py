@@ -108,6 +108,7 @@ class EntitlementRepo:
             ent.updated_at = now
             if status == EntitlementStatus.active:
                 ent.kicked_at = None
+                ent.kick_pending = False
                 ent.retention_next_message_at = None
                 ent.retention_next_message_index = 0
             if active_until is not None:
@@ -170,18 +171,28 @@ class EntitlementRepo:
         )
         return list(result.scalars().all())
 
-    async def get_expired_active(self, cutoff: datetime) -> list[Entitlement]:
-        """
-        Return entitlements that are still marked active but whose active_until
-        is before `cutoff` (i.e. expired beyond any grace period).
-        """
+    async def expire_access(self, now: datetime) -> int:
+        """Revoke expired access regardless of Telegram/API availability."""
         result = await self._db.execute(
-            select(Entitlement).where(
+            sa.update(Entitlement).where(
                 Entitlement.status == EntitlementStatus.active,
                 Entitlement.active_until.isnot(None),
-                Entitlement.active_until < cutoff,
-            )
+                Entitlement.active_until <= now,
+            ).values(
+                status=EntitlementStatus.inactive,
+                kick_pending=sa.case((Entitlement.product_key == "club", True), else_=False),
+                updated_at=now,
+            ).returning(Entitlement.id)
         )
+        return len(result.scalars().all())
+
+    async def get_pending_kick_ids(self, cutoff: datetime) -> list[int]:
+        result = await self._db.execute(select(Entitlement.id).where(
+            Entitlement.product_key == "club",
+            Entitlement.status == EntitlementStatus.inactive,
+            Entitlement.kick_pending.is_(True),
+            Entitlement.active_until <= cutoff,
+        ).order_by(Entitlement.active_until, Entitlement.id))
         return list(result.scalars().all())
 
     async def get_pending_review_mailing_stops(
@@ -252,6 +263,7 @@ class EntitlementRepo:
             .where(
                 Entitlement.product_key == "club",
                 Entitlement.status != EntitlementStatus.active,
+                Entitlement.kick_pending.is_(False),
                 sa.or_(
                     Entitlement.kicked_at <= first_send_cutoff,
                     sa.and_(

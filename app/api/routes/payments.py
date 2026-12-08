@@ -23,6 +23,7 @@ from app.services.entitlements import (
     MENU_PRODUCT_KEY,
     RETENTION_PLAN,
     EntitlementService,
+    is_entitlement_active,
 )
 from app.services.lava_api import LavaAPIError, create_invoice, get_offer_price_rub, money_amount
 
@@ -359,6 +360,7 @@ async def check_payment(
     body: CheckPaymentRequest,
     ent_service: EntitlementService = Depends(get_entitlement_service),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> CheckPaymentResponse:
     """
     Check if the user has an active entitlement (i.e. payment was processed).
@@ -378,11 +380,26 @@ async def check_payment(
             detail=str(exc),
         ) from exc
 
-    # Check if user has an active entitlement
+    # Never trust a stale raw status, even before the expiry worker has run.
     ent = await ent_service.get_for_telegram_user(body.telegram_user_id, product)
 
-    if ent is None or ent.status.value != "active":
+    if not is_entitlement_active(ent):
         return CheckPaymentResponse(paid="false")
+
+    if body.invoice_id:
+        invoice = await PendingInvoiceRepo(db).get_by_lava_id(body.invoice_id)
+        if (
+            invoice is None or not invoice.paid
+            or invoice.telegram_user_id != body.telegram_user_id
+        ):
+            return CheckPaymentResponse(paid="false")
+        invoice_product = (
+            MENU_PRODUCT_KEY if invoice.offer_id == settings.LAVA_OFFER_MENU
+            else CLUB_PRODUCT_KEY if invoice.offer_id in settings.lava_product_map
+            else None
+        )
+        if invoice_product != product:
+            return CheckPaymentResponse(paid="false")
 
     logger.info(
         "payment_check_ok telegram_id=%d product=%s",

@@ -46,14 +46,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     await _set_telegram_webhook(settings, bot)
 
-    if settings.KICK_ON_EXPIRE:
-        kick_task = asyncio.create_task(_kick_loop(settings))
-        app.state.kick_task = kick_task
-        logger.info(
-            "kick_job_started interval_s=%d grace_s=%d",
-            settings.KICK_CRON_SECONDS,
-            settings.KICK_GRACE_SECONDS,
-        )
+    kick_task = asyncio.create_task(_kick_loop(settings))
+    app.state.kick_task = kick_task
+    logger.info(
+        "expiry_job_started interval_s=%d grace_s=%d telegram_kicks=%s",
+        settings.KICK_CRON_SECONDS, settings.KICK_GRACE_SECONDS, settings.KICK_ON_EXPIRE,
+    )
 
     from app.services.gsheet_delivery import delivery_loop, is_gsheet_configured
     from app.services.gsheet_status_report import is_status_report_configured
@@ -253,17 +251,35 @@ async def _set_telegram_webhook(settings: Settings, bot) -> None:
 
 
 async def _kick_loop(settings: Settings) -> None:
-    """Background task: periodically send expiry notifications and kick expired members."""
+    """Persist expiry independently; optionally notify and remove Telegram members."""
     while True:
+        try:
+            await _run_expiry_job()
+        except Exception:
+            logger.exception("expiry_job_error")
+        if settings.KICK_ON_EXPIRE:
+            try:
+                await _run_notify_job(settings)
+            except Exception:
+                logger.exception("notify_job_error")
+            try:
+                await _run_kick_job(settings)
+            except Exception:
+                logger.exception("kick_job_error")
         await asyncio.sleep(settings.KICK_CRON_SECONDS)
-        try:
-            await _run_notify_job(settings)
-        except Exception:
-            logger.exception("notify_job_error")
-        try:
-            await _run_kick_job(settings)
-        except Exception:
-            logger.exception("kick_job_error")
+
+
+async def _run_expiry_job() -> int:
+    from app.core.time import utcnow
+    from app.db.repo import EntitlementRepo
+    from app.db.session import AsyncSessionFactory
+
+    async with AsyncSessionFactory() as db:
+        count = await EntitlementRepo(db).expire_access(utcnow())
+        await db.commit()
+    if count:
+        logger.info("access_expired count=%d", count)
+    return count
 
 
 async def _run_notify_job(settings: Settings) -> None:
@@ -367,7 +383,7 @@ async def _run_kick_job(settings: Settings) -> None:
 
     from app.bots.access_bot.bot import get_bot
     from app.core.time import utcnow
-    from app.db.models import User
+    from app.db.models import Entitlement, EntitlementStatus, User
     from app.db.repo import EntitlementRepo
     from app.db.session import AsyncSessionFactory
     from app.services.telegram_access import TelegramAccessService
@@ -377,30 +393,39 @@ async def _run_kick_job(settings: Settings) -> None:
 
     async with AsyncSessionFactory() as db:
         ent_repo = EntitlementRepo(db)
-        expired = await ent_repo.get_expired_active(grace_cutoff)
+        pending_ids = await ent_repo.get_pending_kick_ids(grace_cutoff)
+        await db.commit()
 
-        if not expired:
+        if not pending_ids:
             return
 
         bot = get_bot()
         tg_svc = TelegramAccessService(bot, settings.TG_CHANNEL_ID)
         kicked_count = 0
 
-        for ent in expired:
-            result = await db.execute(select(User).where(User.id == ent.user_id))
-            user: User | None = result.scalar_one_or_none()
-            if not user:
+        for entitlement_id in pending_ids:
+            # Lock/recheck each record, not a stale batch. Renewals then cannot race a kick.
+            result = await db.execute(
+                select(Entitlement, User).join(User, User.id == Entitlement.user_id).where(
+                    Entitlement.id == entitlement_id,
+                    Entitlement.product_key == "club",
+                    Entitlement.status == EntitlementStatus.inactive,
+                    Entitlement.kick_pending.is_(True),
+                    Entitlement.active_until <= utcnow() - timedelta(seconds=settings.KICK_GRACE_SECONDS),
+                ).with_for_update(of=Entitlement, skip_locked=True)
+            )
+            row = result.one_or_none()
+            if row is None:
                 continue
-            if not await tg_svc.kick_and_unban(user.telegram_user_id):
-                continue
-            _mark_entitlement_kicked(ent, now)
-            kicked_count += 1
-
-        await db.commit()
+            ent, user = row
+            if await tg_svc.kick_and_unban(user.telegram_user_id):
+                _mark_entitlement_kicked(ent, utcnow())
+                kicked_count += 1
+            await db.commit()
 
     logger.info(
         "kick_job_complete candidates=%d kicked=%d",
-        len(expired),
+        len(pending_ids),
         kicked_count,
     )
 
@@ -410,6 +435,7 @@ def _mark_entitlement_kicked(entitlement: Any, kicked_at: datetime) -> None:
     from app.db.models import EntitlementStatus
 
     entitlement.status = EntitlementStatus.inactive
+    entitlement.kick_pending = False
     entitlement.kicked_at = kicked_at
     entitlement.retention_next_message_at = None
     entitlement.retention_next_message_index = 0

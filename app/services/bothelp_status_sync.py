@@ -16,7 +16,7 @@ from app.db.models import Entitlement, EntitlementStatus, User
 from app.db.session import AsyncSessionFactory
 from app.services.bothelp_api import BotHelpAPIError, BotHelpClient, get_bothelp_client
 from app.services.bothelp_mapping import matches_identity, refresh_directory_mappings
-from app.services.entitlements import CLUB_PRODUCT_KEY
+from app.services.entitlements import CLUB_PRODUCT_KEY, is_entitlement_active
 
 logger = logging.getLogger(__name__)
 
@@ -36,11 +36,7 @@ def subscription_status_for_entitlement(
     if now is None:
         now = utcnow()
 
-    active_until = entitlement.active_until
-    is_active = entitlement.status == EntitlementStatus.active and (
-        active_until is None or active_until > now
-    )
-    return ACTIVE if is_active else EXPIRED
+    return ACTIVE if is_entitlement_active(entitlement, now) else EXPIRED
 
 
 def is_bothelp_status_sync_configured(settings: Settings) -> bool:
