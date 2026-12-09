@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from aiogram import Bot
+from aiogram.enums import ChatMemberStatus
 
 logger = logging.getLogger(__name__)
 
@@ -28,20 +29,44 @@ class TelegramAccessService:
 
     async def kick_and_unban(self, telegram_user_id: int) -> bool:
         """
-        Remove a user from the channel by banning then immediately unbanning.
+        Confirm absence, or remove a present user with ban + unban.
 
         This is the standard Telegram trick to remove a member without a
         permanent ban, leaving them able to re-join if they renew.
         """
         try:
-            await self._bot.ban_chat_member(
-                chat_id=self._channel_id, user_id=telegram_user_id
+            member = await self._bot.get_chat_member(
+                chat_id=self._channel_id, user_id=telegram_user_id,
             )
-            await self._bot.unban_chat_member(
+            absent = member.status == ChatMemberStatus.LEFT or (
+                member.status == ChatMemberStatus.RESTRICTED
+                and member.is_member is False
+            )
+            if absent:
+                logger.info(
+                    "user_already_absent telegram_id=%d status=%s",
+                    telegram_user_id, member.status,
+                )
+                return True
+            if member.status in {ChatMemberStatus.CREATOR, ChatMemberStatus.ADMINISTRATOR}:
+                logger.warning("kick_skipped_protected telegram_id=%d", telegram_user_id)
+                return False
+            if member.status not in {
+                ChatMemberStatus.MEMBER, ChatMemberStatus.RESTRICTED, ChatMemberStatus.KICKED,
+            }:
+                logger.warning("kick_unknown_membership telegram_id=%d", telegram_user_id)
+                return False
+            if member.status != ChatMemberStatus.KICKED:
+                if not await self._bot.ban_chat_member(
+                    chat_id=self._channel_id, user_id=telegram_user_id,
+                ):
+                    return False
+            if not await self._bot.unban_chat_member(
                 chat_id=self._channel_id,
                 user_id=telegram_user_id,
                 only_if_banned=True,
-            )
+            ):
+                return False
             logger.info("user_kicked telegram_id=%d", telegram_user_id)
             return True
         except Exception as exc:

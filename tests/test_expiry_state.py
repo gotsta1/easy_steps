@@ -216,3 +216,36 @@ async def test_kick_rechecks_and_skips_a_renewed_record(monkeypatch):
     monkeypatch.setattr(TelegramAccessService, "kick_and_unban", kick)
     await _run_kick_job(Settings.model_construct(TG_CHANNEL_ID=-1001))
     kick.assert_not_awaited()
+
+
+async def test_voluntary_exit_completes_pending_kick_and_starts_retention_clock(monkeypatch):
+    from app.main import _run_kick_job
+    import app.db.session as session_module
+    import app.bots.access_bot.bot as bot_module
+    import app.core.time as clock
+    from app.services.bothelp_club_lifecycle import retention_message_is_due
+
+    ent = Entitlement(id=5, user_id=1, product_key="club", status=EntitlementStatus.inactive,
+                      active_until=NOW-timedelta(days=30), kick_pending=True)
+    db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(side_effect=[
+        SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [5])),
+        SimpleNamespace(one_or_none=lambda: (ent, SimpleNamespace(telegram_user_id=123))),
+    ]))
+    bot = SimpleNamespace(get_chat_member=AsyncMock(return_value=SimpleNamespace(status="left")),
+                          ban_chat_member=AsyncMock(), unban_chat_member=AsyncMock())
+
+    @asynccontextmanager
+    async def factory():
+        yield db
+
+    monkeypatch.setattr(session_module, "AsyncSessionFactory", factory)
+    monkeypatch.setattr(bot_module, "get_bot", lambda: bot)
+    monkeypatch.setattr(clock, "utcnow", lambda: NOW)
+    await _run_kick_job(Settings.model_construct(TG_CHANNEL_ID=-1001))
+    assert ent.status == EntitlementStatus.inactive
+    assert ent.kick_pending is False
+    assert ent.kicked_at == NOW  # Confirmation, not a fabricated earlier exit date.
+    bot.ban_chat_member.assert_not_awaited()
+    bot.unban_chat_member.assert_not_awaited()
+    assert not retention_message_is_due(ent, NOW+timedelta(days=7, seconds=-1), 168)
+    assert retention_message_is_due(ent, NOW+timedelta(days=7), 168)

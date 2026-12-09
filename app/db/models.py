@@ -97,7 +97,7 @@ class Entitlement(Base):
     active_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # Actual Telegram removal time for the current expired access cycle.
+    # Successful removal or confirmed absence time for the expired access cycle.
     # Reset to NULL when access becomes active again.
     kicked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None

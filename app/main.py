@@ -431,7 +431,7 @@ async def _run_kick_job(settings: Settings) -> None:
 
 
 def _mark_entitlement_kicked(entitlement: Any, kicked_at: datetime) -> None:
-    """Persist a successful Telegram removal on the entitlement."""
+    """Persist Telegram removal or confirmed absence, never an assumed exit date."""
     from app.db.models import EntitlementStatus
 
     entitlement.status = EntitlementStatus.inactive

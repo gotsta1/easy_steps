@@ -91,7 +91,7 @@ Relevant fields:
 
 - `status`: `active`, `inactive`, `past_due`, or `canceled`;
 - `active_until`: UTC expiry; `NULL` means lifetime;
-- `kicked_at`: actual successful Telegram kick time for the current expired access cycle;
+- `kicked_at`: successful removal or confirmed-absence time for the current expired cycle;
 - `kick_pending`: Telegram removal is still required; never determines subscription validity;
 - `retention_message_sent_at`: last confirmed retention-step trigger;
 - `retention_next_message_index`: zero-based position of the next message in the
@@ -201,8 +201,15 @@ without a club kick, and lifetime grants are untouched.
 Telegram removal separately consumes only inactive club records with `kick_pending=true`
 after the existing grace cutoff. Each record is locked and rechecked immediately before
 ban + unban, so a concurrently renewed subscription is not kicked from a stale batch.
-API failure leaves access inactive and removal pending. Success clears `kick_pending`
-and records actual UTC `kicked_at`. Activation/lifetime grants clear the pending flag.
+Before removal the worker checks `getChatMember`. `left` (or restricted with
+`is_member=false`) confirms the person already left: no ban is needed and the removal
+task succeeds. `kicked` requires a successful unban so future renewals can rejoin.
+Members still receive ban + unban; owners/admins, unknown membership, and API errors
+remain pending. In particular `PARTICIPANT_ID_INVALID` alone is not proof of absence.
+Success clears `kick_pending` and records UTC `kicked_at`: the actual removal time or,
+for someone already absent, the time absence was confirmed. The exact earlier voluntary
+exit time is unknown and is not invented. Post-kick notifications and retention then
+count from that recorded confirmation time. Activation/lifetime grants clear the flag.
 Migration `0023` only adds this flag/index: old inactive historical records are not queued.
 Historical rows before `0017` keep their unknown kick time. Pending failed removals do
 not fabricate kick dates or enter post-kick retention through the historical fallback.
@@ -277,8 +284,8 @@ The current configured policy supports five BotHelp notification steps:
 - 3 days before club expiry;
 - 2 days before club expiry;
 - 1 day before club expiry (`BOTHELP_STEP_NOTIFY_1D`);
-- 10 hours after the actual successful Telegram kick;
-- 3 days (72 hours) after the actual successful Telegram kick.
+- 10 hours after recorded Telegram removal or confirmed absence;
+- 3 days (72 hours) after recorded Telegram removal or confirmed absence.
 
 Delivery markers in the entitlement prevent repeated threshold delivery. Successful
 renewal/upsert resets the relevant markers. Notifications require a stored BotHelp
@@ -292,7 +299,7 @@ with the current threshold. Delivery follows the expiry worker polling interval.
 ### Club lifecycle and retention
 
 The club-lifecycle worker gives active-user mailing cleanup priority. Seven full days (168
-hours) after an actual successful Telegram kick, it schedules the first retention message
+hours) after recorded Telegram removal or confirmed absence, it schedules the first retention message
 at a random time in the next available 20:00-22:00 Moscow window while club access remains
 inactive. This first-message window has separate FIRST_SEND settings; overdue attempts
 outside it move to the next evening. Both branches repeat every 3 Moscow calendar days,
