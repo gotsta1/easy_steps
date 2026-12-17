@@ -20,8 +20,8 @@ NOW = datetime(2026, 11, 15, 4, tzinfo=timezone.utc)  # 07:00 MSK
 
 def settings(**overrides):
     values = dict(GSHEET_CREDENTIALS_PATH="credentials.json", GSHEET_SPREADSHEET_ID="book",
-                  GSHEET_SHEET_NAME="Sales", GSHEET_REF="ref_ref", GSHEET_STATUS_SHEET_ID=123,
-                  GSHEET_STATUS_SHEET_NAME="Пользователи и статусы", GSHEET_STATUS_UPDATE_HOUR_MSK=6,
+                  GSHEET_SHEET_ID=0, GSHEET_REF="ref_ref", GSHEET_STATUS_SHEET_ID=123,
+                  GSHEET_STATUS_UPDATE_HOUR_MSK=6,
                   GSHEET_RETRY_INTERVAL_SECONDS=300)
     return SimpleNamespace(**{**values, **overrides})
 
@@ -68,7 +68,7 @@ def test_daily_schedule(last, now, due):
 def test_report_can_run_without_referral_sales_and_cannot_target_sales_tab():
     assert report.is_status_report_configured(settings(GSHEET_REF=""))
     assert not report.is_status_report_configured(settings(GSHEET_STATUS_SHEET_ID=None))
-    assert not report.is_status_report_configured(settings(GSHEET_STATUS_SHEET_NAME="Sales"))
+    assert not report.is_status_report_configured(settings(GSHEET_STATUS_SHEET_ID=0))
     assert not report.is_status_report_configured(settings(GSHEET_CREDENTIALS_PATH=""))
 
 
@@ -298,12 +298,10 @@ def test_timestamp_read(header, expected, monkeypatch):
 
 def test_wrong_gid_cannot_overwrite_payment_sheet(monkeypatch):
     client = MagicMock()
-    client.open_by_key.return_value.get_worksheet_by_id.return_value.title = "Sales"
     monkeypatch.setattr(sheet_api.gspread, "service_account", lambda **_: client)
     with pytest.raises(ValueError, match="worksheet_mismatch"):
-        sheet_api.replace_status_report(settings(), [], NOW)
-    client.open_by_key.return_value.batch_update.assert_not_called()
-    client.http_client.session.close.assert_called_once()
+        sheet_api.replace_status_report(settings(GSHEET_STATUS_SHEET_ID=0), [], NOW)
+    client.open_by_key.assert_not_called()
 
 
 def test_unknown_header_or_invalid_timestamp_is_not_treated_as_empty(monkeypatch):
@@ -318,3 +316,14 @@ def test_unknown_header_or_invalid_timestamp_is_not_treated_as_empty(monkeypatch
         sheet.get.return_value = header
         with pytest.raises(ValueError):
             sheet_api.read_report_timestamp(settings())
+
+
+def test_renamed_report_tab_still_reads_timestamp(monkeypatch):
+    client = MagicMock()
+    book = client.open_by_key.return_value
+    sheet = book.get_worksheet_by_id.return_value
+    sheet.title = "Renamed report"
+    sheet.get.return_value = [[sheet_api.TITLE], ["Обновлено (МСК)", "15.11.2026 07:00:00"]]
+    monkeypatch.setattr(sheet_api.gspread, "service_account", lambda **_: client)
+    assert sheet_api.read_report_timestamp(settings()) == NOW
+    book.get_worksheet_by_id.assert_called_once_with(123)

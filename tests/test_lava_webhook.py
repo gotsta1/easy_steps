@@ -66,7 +66,7 @@ async def test_successful_webhook_exports_only_configured_referral(
     settings = SimpleNamespace(
         LAVA_WEBHOOK_LOGIN="test", LAVA_WEBHOOK_PASSWORD="test", lava_product_map={},
         LAVA_OFFER_MENU="offer-menu", GSHEET_REF="ref_ref", GSHEET_CREDENTIALS_PATH="test",
-        GSHEET_SPREADSHEET_ID="test", GSHEET_SHEET_NAME="Sales",
+        GSHEET_SPREADSHEET_ID="test", GSHEET_SHEET_ID=0, GSHEET_STATUS_SHEET_ID=None,
     )
     request = SimpleNamespace(json=AsyncMock(return_value={
         "contractId": "invoice-test", "currency": currency, "amount": amount,

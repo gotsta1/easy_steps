@@ -22,7 +22,7 @@ def is_gsheet_configured(settings: Settings) -> bool:
     return bool(
         settings.GSHEET_CREDENTIALS_PATH
         and settings.GSHEET_SPREADSHEET_ID
-        and settings.GSHEET_SHEET_NAME
+        and settings.GSHEET_SHEET_ID != settings.GSHEET_STATUS_SHEET_ID
         and settings.GSHEET_REF
     )
 
@@ -49,7 +49,7 @@ async def deliver_invoice(
             append_sale,
             credentials_path=settings.GSHEET_CREDENTIALS_PATH,
             spreadsheet_id=settings.GSHEET_SPREADSHEET_ID,
-            sheet_name=settings.GSHEET_SHEET_NAME,
+            sheet_id=settings.GSHEET_SHEET_ID,
             invoice_id=invoice.lava_invoice_id,
             account=str(invoice.telegram_user_id),
             amount=amount,

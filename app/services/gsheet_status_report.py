@@ -34,8 +34,7 @@ def is_status_report_configured(settings: Settings) -> bool:
         settings.GSHEET_CREDENTIALS_PATH
         and settings.GSHEET_SPREADSHEET_ID
         and settings.GSHEET_STATUS_SHEET_ID is not None
-        and settings.GSHEET_STATUS_SHEET_NAME
-        and settings.GSHEET_STATUS_SHEET_NAME != settings.GSHEET_SHEET_NAME
+        and settings.GSHEET_STATUS_SHEET_ID != settings.GSHEET_SHEET_ID
     )
 
 

@@ -348,7 +348,8 @@ embedding a referral in the index predicate. Historical migration `0013` stays u
 BotHelp still sends `"ref": "{%reff%}"` to `/payments/create`: `reff` is only the BotHelp
 subscriber field, not a new backend request field.
 The production spreadsheet is `17VZh_StM_cCUesx-oEX6nVYd_xkbtIX7etkzh03aFCc`, worksheet
-`Сумма выплат` (gid `0`). The service account has editor access only to this restricted
+`Продажи с YouTube` (gid `0`). Configure the target via `GSHEET_SHEET_ID` (default 0);
+the tab title may change. The service account has editor access only to this restricted
 spreadsheet; do not make it public. Switching the target does not clear old delivery
 markers or automatically backfill already exported payments.
 Rows are appended; deleted rows are not recreated after `gsheet_recorded_at` has been set.
@@ -385,7 +386,7 @@ paid invoice. Users without a club entitlement are excluded. Validity and rounde
 follow `/subscriptions/status`; inactive rows show zero days, active lifetime rows show
 `Бессрочно`. This is access state, NOT actual Telegram membership.
 
-`GSHEET_STATUS_SHEET_ID` (blank disables), `GSHEET_STATUS_SHEET_NAME`, and
+`GSHEET_STATUS_SHEET_ID` (blank disables) and
 `GSHEET_STATUS_UPDATE_HOUR_MSK` (default 6) configure the report. The existing Sheets
 loop runs it even if referral payment delivery is disabled. It publishes immediately
 when the report is empty, then once per Moscow day at/after 06:00, within the existing
@@ -406,7 +407,7 @@ the summary still uses four columns, but the detail table and filter use only A:
 Legacy date cells in D8:D and the fourth header background are cleared automatically;
 trailing old rows are cleared in that same batch, never a separate clear-then-write.
 Existing filters outside this sheet and the payment tab are not modified. The target
-must match BOTH the configured gid and title, and cannot have the payment tab's name.
+must be a different gid from the payment tab. The tab title may change.
 The timestamp in B2 survives application restarts. Failed reads/queries/writes leave
 the previous report intact and are retried on the next Sheets pass. No subscriptions,
 invoices, notification schedules, or BotHelp fields are mutated by this report.

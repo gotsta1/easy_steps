@@ -165,12 +165,11 @@ class Settings(BaseSettings):
     # ── Google Sheets ────────────────────────────────────────────────────────
     GSHEET_CREDENTIALS_PATH: str = ""  # path to service account JSON
     GSHEET_SPREADSHEET_ID: str = ""    # spreadsheet ID from URL
-    GSHEET_SHEET_NAME: str = "Лист1"   # worksheet name
+    GSHEET_SHEET_ID: int = Field(default=0, ge=0)  # sales worksheet gid
     GSHEET_REF: str = "ref_ref"       # exact pending_invoices.ref eligible for export
     GSHEET_RETRY_INTERVAL_SECONDS: int = 300
     GSHEET_RETRY_BATCH_SIZE: int = 50
     GSHEET_STATUS_SHEET_ID: int | None = Field(default=None, ge=0)
-    GSHEET_STATUS_SHEET_NAME: str = "Пользователи и статусы"
     GSHEET_STATUS_UPDATE_HOUR_MSK: int = Field(default=6, ge=0, le=23)
 
     @field_validator("GSHEET_STATUS_SHEET_ID", mode="before")

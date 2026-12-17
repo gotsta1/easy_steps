@@ -34,7 +34,7 @@ def settings() -> SimpleNamespace:
     return SimpleNamespace(
         GSHEET_CREDENTIALS_PATH="credentials.json",
         GSHEET_SPREADSHEET_ID="spreadsheet",
-        GSHEET_SHEET_NAME="Sales",
+        GSHEET_SHEET_ID=0, GSHEET_STATUS_SHEET_ID=None,
         GSHEET_REF="ref_ref",
         GSHEET_RETRY_BATCH_SIZE=50,
     )

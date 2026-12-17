@@ -21,15 +21,13 @@ HEADER_ROW = 6  # Zero-based; the first user is on spreadsheet row 8.
 
 @contextmanager
 def _report_sheet(settings: Settings):
+    if settings.GSHEET_STATUS_SHEET_ID == settings.GSHEET_SHEET_ID:
+        raise ValueError("status_report_worksheet_mismatch")
     client = gspread.service_account(filename=settings.GSHEET_CREDENTIALS_PATH)
     client.set_timeout((10, 60))
     try:
         book = client.open_by_key(settings.GSHEET_SPREADSHEET_ID)
         sheet = book.get_worksheet_by_id(settings.GSHEET_STATUS_SHEET_ID)
-        # A misconfigured gid must not overwrite the payment worksheet.
-        if (sheet.title != settings.GSHEET_STATUS_SHEET_NAME
-                or sheet.title == settings.GSHEET_SHEET_NAME):
-            raise ValueError("status_report_worksheet_mismatch")
         yield book, sheet
     finally:
         client.http_client.session.close()
